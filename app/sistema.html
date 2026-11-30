@@ -4813,6 +4813,53 @@ document.addEventListener('change',e=>{const t=e.target;if(!t||t.id!=='sv-sec'||
 /* a categoria muda o "Pela categoria (…)" */
 document.addEventListener('input',e=>{const t=e.target;if(!t||t.id!=='sv-cat'||!svcDraft)return;const o=document.querySelector('#sv-sec option[value=""]');if(o){const au=secAuto({cat:t.value});o.textContent='Pela categoria'+(au?' ('+secName(au)+')':' (nenhum)')}});
 
+/* Link e análogo na OS: escolher QUAL componente do estoque vai (menu flutuante com busca e saldo).
+   O componente fica no item (e.comp → kid.comp) e sai do estoque junto com a OS (movimento ligado ao item). */
+const COMP_RX={link:/\blink\b|ti.?base|t-base|base (de )?tit[aâ]nio|base ti\b|interface|ucla|cilindro|pilar/i,ana:/an[aá]logo/i};
+const compKind=e=>{if(!e)return'';if(e.auto==='link'||e.auto==='ana')return e.auto;const s=find('services',e.service),n=(s&&s.name)||'';return/an[aá]logo/i.test(n)?'ana':/\blink\b|ti.?base/i.test(n)?'link':''};
+const compList=(k,q,all)=>{const rx=COMP_RX[k],qq=nrm(q||'');return S.materials.filter(m=>m.active!==false&&(all||(rx&&rx.test(m.name)&&(k!=='link'||!/an[aá]logo/i.test(m.name))&&!/cimento|primer|adesiv|\bcola\b/i.test(m.name)))&&(!qq||nrm(m.name+' '+(m.cat||'')).includes(qq))).map(m=>({m,s:stockOf(m.id)})).sort((a,b)=>(b.s>0)-(a.s>0)||a.m.name.localeCompare(b.m.name,'pt'))};
+/* botão na linha do item */
+{const _r=renderNewOrder;window.renderNewOrder=renderNewOrder=function(...a){const r=_r(...a);try{(draft&&draft.extras||[]).forEach((e,i)=>{const k=compKind(e);if(!k)return;const sel=document.getElementById('nx-t-'+i);const td=sel&&sel.closest('tr')&&sel.closest('tr').querySelector('td');if(!td||td.querySelector('.comp-btn'))return;
+  const m=e.comp&&matOf(e.comp),st=e.comp?stockOf(e.comp):null,need=draft.extras[i]?(+e.qty||1):1;
+  td.insertAdjacentHTML('beforeend',`<button type="button" class="btn sm comp-btn" data-comp="${i}" style="margin-top:6px;max-width:100%;white-space:normal;text-align:left;font-size:12px" title="Escolher o componente do estoque">${m&&m.name&&m.name!=='—'?`<span>${k==='ana'?'Análogo':'Link'}: <b>${esc(m.name)}</b></span> <span class="mut">· estoque ${st}${st<need?' <span class="neg">(falta)</span>':''}</span>`:`Componente: escolher do estoque ▾`}</button>`)})}catch(x){console.error(x)}return r}}
+/* menu flutuante */
+let COMP_POP=null;
+function compClose(){if(COMP_POP){COMP_POP.remove();COMP_POP=null}}
+function compPaint(){if(!COMP_POP)return;const{i,k,q,all}=COMP_POP.dataset.st?JSON.parse(COMP_POP.dataset.st):{};const e=draft&&draft.extras[i];if(!e){compClose();return}
+  const L=compList(k,q,all),box=COMP_POP.querySelector('.comp-list');
+  box.innerHTML=(L.length?L.slice(0,80).map(({m,s})=>`<button type="button" class="comp-opt${e.comp===m.id?' on':''}" data-compset="${m.id}"><span>${esc(m.name)}${m.cat?`<span class="mut" style="display:block;font-size:11px">${esc(m.cat)}</span>`:''}</span><span class="${s>0?'pos':'neg'}" style="white-space:nowrap;font-size:12px">${s>0?'estoque '+s:'sem estoque'}</span></button>`).join(''):`<p class="mut" style="margin:8px;font-size:12.5px">Nenhum ${k==='ana'?'análogo':'link'} no estoque${q?' com "'+esc(q)+'"':''}.${all?'':' Tente "Ver todos os materiais".'}</p>`)+(L.length>80?`<p class="mut" style="margin:6px 8px;font-size:12px">Mostrando 80 de ${L.length}. Digite para filtrar.</p>`:'');
+  COMP_POP.querySelector('[data-compall]').textContent=all?`Só ${k==='ana'?'análogos':'links'}`:'Ver todos os materiais'}
+function compOpen(btn){compClose();const i=+btn.dataset.comp,e=draft.extras[i],k=compKind(e);
+  const p=document.createElement('div');p.className='comp-pop';p.dataset.st=JSON.stringify({i,k,q:'',all:false});
+  p.innerHTML=`<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px"><b style="font-size:13px;flex:1">${k==='ana'?'Qual análogo?':'Qual link / Ti-base?'}</b><button type="button" class="btn sm ghost" data-compclose aria-label="Fechar">✕</button></div>
+  <input type="search" class="comp-q" placeholder="Buscar: marca, conexão, referência…" aria-label="Buscar componente" style="width:100%">
+  <div class="comp-list" role="listbox"></div>
+  <div style="display:flex;gap:6px;justify-content:space-between;margin-top:6px"><button type="button" class="linkbtn" data-compall style="font-size:12px"></button>${e.comp?'<button type="button" class="linkbtn" data-compset="" style="font-size:12px">Sem componente</button>':''}</div>`;
+  document.body.appendChild(p);COMP_POP=p;
+  const r=btn.getBoundingClientRect(),W=Math.min(380,innerWidth-24);p.style.width=W+'px';p.style.left=Math.max(12,Math.min(r.left,innerWidth-W-12))+'px';
+  const below=innerHeight-r.bottom;p.style.maxHeight=Math.max(220,Math.min(420,below>260?below-16:r.top-16))+'px';
+  if(below>260||below>r.top)p.style.top=(r.bottom+4)+'px';else p.style.bottom=(innerHeight-r.top+4)+'px';
+  p.dataset.at=Date.now();compPaint();setTimeout(()=>{const q=p.querySelector('.comp-q');if(q)q.focus({preventScroll:true})},0)}
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-comp]');if(b&&draft){e.preventDefault();e.stopPropagation();compOpen(b);return}
+  if(!COMP_POP)return;
+  if(e.target.closest('[data-compclose]')){compClose();return}
+  const all=e.target.closest('[data-compall]');if(all){const st=JSON.parse(COMP_POP.dataset.st);st.all=!st.all;COMP_POP.dataset.st=JSON.stringify(st);compPaint();return}
+  const o=e.target.closest('[data-compset]');if(o){const st=JSON.parse(COMP_POP.dataset.st),x=draft&&draft.extras[st.i];if(x){if(o.dataset.compset)x.comp=o.dataset.compset;else delete x.comp}compClose();renderNewOrder();return}
+  if(!e.target.closest('.comp-pop'))compClose()},true);
+document.addEventListener('input',e=>{if(!COMP_POP||!e.target.classList||!e.target.classList.contains('comp-q'))return;const st=JSON.parse(COMP_POP.dataset.st);st.q=e.target.value;COMP_POP.dataset.st=JSON.stringify(st);compPaint()});
+document.addEventListener('keydown',e=>{if(COMP_POP&&e.key==='Escape'){e.stopPropagation();compClose()}},true);
+addEventListener('resize',compClose);document.addEventListener('scroll',e=>{if(COMP_POP&&Date.now()-(+COMP_POP.dataset.at||0)>500&&!(e.target.closest&&e.target.closest('.comp-pop')))compClose()},true);
+{const st=document.createElement('style');st.textContent='.comp-pop{position:fixed;z-index:200;background:var(--panel,#fff);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:10px;display:flex;flex-direction:column}.comp-pop .comp-list{overflow:auto;margin-top:6px;flex:1;min-height:80px}.comp-opt{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:7px 8px;cursor:pointer;font:inherit;font-size:13px;color:inherit}.comp-opt:hover,.comp-opt:focus{background:var(--soft,rgba(0,0,0,.05))}.comp-opt.on{background:var(--accent-soft,rgba(11,122,117,.12));font-weight:600}';document.head.appendChild(st)}
+/* salvar: o componente vai para o item e sai do estoque */
+{const _mk=makeKids;window.makeKids=makeKids=function(o,...a){const before=S.orders.length,cl=cliOf(o.client);const valid=(draft.extras||[]).filter(e=>{const x=extraCalc(e,cl);return x.n&&x.s.id});const r=_mk(o,...a);
+  try{S.orders.slice(before).filter(k=>k.parent===o.id).forEach((kid,j)=>{const e=valid[j];if(!e||!e.comp||e.service!==kid.service)return;const m=matOf(e.comp);kid.comp=e.comp;
+    S.moves.push({id:uid('mv'),mat:e.comp,type:'saida',qty:r2(q(kid)),date:o.created,ref:'OS '+o.num,kid:kid.id,cost:+m.cost||0});kid.matCost=r2((+kid.matCost||0)+(+m.cost||0)*q(kid))})}catch(x){console.error(x)}return r}}
+/* editar: traz o componente de volta para o item */
+{const _e=editOrder;window.editOrder=editOrder=function(id,...a){const r=_e(id,...a);try{if(draft&&draft.editId===id){const o=S.orders.find(x=>x.id===id),ks=kidsOf(o).filter(k=>k.status!=='cancelado'&&!k.billStage);let ch=0;(draft.extras||[]).forEach((e,i)=>{if(ks[i]&&ks[i].comp&&ks[i].service===e.service){e.comp=ks[i].comp;ch=1}});if(ch)renderNewOrder()}}catch(x){}return r}}
+/* detalhe da OS: quais componentes */
+const compTxt=o=>kidsOf(o).filter(k=>k.comp).map(k=>`${esc(svcOf(k).name)}: <b>${esc(matOf(k.comp).name)}</b> (${q(k)})`).join(' · ');
+{const _o=openOrder;window.openOrder=openOrder=function(id,...a){const r=_o(id,...a);try{let o=S.orders.find(x=>x.id===id);if(o&&o.parent)o=S.orders.find(x=>x.id===o.parent)||o;const t=o&&compTxt(o);if(t&&!document.getElementById('comp-dl')){const k=[...document.querySelectorAll('#sheet .dl .k')].find(x=>x.textContent==='Dentes');if(k)k.parentElement.insertAdjacentHTML('afterend',`<div id="comp-dl"><span class="k">Componentes</span>${t}</div>`)}}catch(x){}return r}}
+
 window.__bootLocal=function(){
 load();migrateStages();try{CUR=sessionStorage.getItem(UKEY)}catch(e){}
 {const h=decodeURIComponent((location.hash||'').slice(1));if(VIEWS.includes(h.split(':')[0]))goTarget(h)}
